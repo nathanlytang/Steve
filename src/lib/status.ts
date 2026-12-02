@@ -88,6 +88,13 @@ async function getStatus(host: string, port: number, useQuery: boolean): Promise
 }
 
 /**
+ * Remove Minecraft § formatting codes (colours, bold, etc.)
+ */
+function stripFormatting(text: string): string {
+    return text.replace(/§[0-9a-fk-or]/gi, "");
+}
+
+/**
  * Format the player list, 4 names per line
  */
 function formatPlayerList(status: ServerStatus): string {
@@ -95,7 +102,10 @@ function formatPlayerList(status: ServerStatus): string {
     if (status.online > MAX_LISTED_PLAYERS) return "Too many to show!";
     if (!status.players || status.players.length === 0) return "Unknown";
 
-    const names = status.players.slice(0, MAX_LISTED_PLAYERS);
+    // Escape so names like Cool_Guy_1 aren't rendered as markdown
+    const names = status.players
+        .slice(0, MAX_LISTED_PLAYERS)
+        .map((player) => Discord.escapeMarkdown(stripFormatting(player)));
     const lines: string[] = [];
     for (let i = 0; i < names.length; i += 4) {
         lines.push(names.slice(i, i + 4).join(", "));
@@ -166,7 +176,7 @@ export async function execute(options: CommandOptions) {
         .setThumbnail("attachment://favicon.png")
         .addFields(
             { name: "Status", value: `Online`, inline: true },
-            { name: "Version", value: status.version, inline: true },
+            { name: "Version", value: Discord.escapeMarkdown(stripFormatting(status.version)) || "Unknown", inline: true },
             { name: "Players", value: `${status.online}/${status.max}`, inline: true },
             { name: "List", value: formatPlayerList(status), inline: true }
         );

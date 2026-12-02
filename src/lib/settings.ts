@@ -20,12 +20,14 @@ export async function execute(options: CommandOptions) {
         const sql = "SELECT * FROM guild_data WHERE guild_id = ?;";
         const vars = [serverID];
         const rows = await query(pool, sql, vars);
+        // A missing row means the guild has never been set up
+        const row = rows[0] ?? { name: "", port: "25565", query: 1, url: "", footer: "" };
 
-        let serverName: string = rows[0].name;
-        const serverPort: number = rows[0].port;
-        const serverQuery: number = rows[0].query;
-        let serverURL: string = rows[0].url;
-        let serverFooter: string = rows[0].footer;
+        let serverName: string = Discord.escapeMarkdown(row.name ?? "");
+        const serverPort: string = row.port;
+        const serverQuery: number = row.query;
+        let serverURL: string = Discord.escapeMarkdown(row.url ?? "");
+        let serverFooter: string = Discord.escapeMarkdown(row.footer ?? "");
 
         // If guild not set up
         if (serverName == "" && serverURL == "" && serverFooter == "") {

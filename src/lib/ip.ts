@@ -21,7 +21,7 @@ export async function execute(options: CommandOptions) {
         const vars = [serverID];
         const rows = await query(pool, sql, vars);
         // Check if URL exists
-        if (rows[0].url === "") {
+        if (!rows[0]?.url) {
             const noSettingsEmbed = new Discord.EmbedBuilder()
                 .setColor("#E74C3C")
                 .setAuthor({ name: "Current Settings", iconURL: "https://i.imgur.com/gb5oeQt.png" })
@@ -35,9 +35,9 @@ export async function execute(options: CommandOptions) {
         // Create and send join embed
         const joinEmbed = new Discord.EmbedBuilder()
             .setColor("#62B36F")
-            .setThumbnail(`https://eu.mc-api.net/v3/server/favicon/${rows[0].url}`)
+            .setThumbnail(`https://eu.mc-api.net/v3/server/favicon/${encodeURIComponent(serverIP)}`)
             .setTitle(`Join the Server`)
-            .setDescription(`Join ${rows[0].name} at **${serverIP}**!`);
+            .setDescription(`Join ${Discord.escapeMarkdown(rows[0].name)} at **${Discord.escapeMarkdown(serverIP)}**!`);
         return interaction.reply({ embeds: [joinEmbed] });
     } catch (err) {
         // If failed to get server information from database
