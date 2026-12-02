@@ -70,7 +70,7 @@ function select_option() {
 }
 
 function message_abort() {
-    echo -e "${RED}Aborting: $1"
+    echo -e "${RED}Aborting: $1${NC}" >&2
     exit 1
 }
 
@@ -79,8 +79,34 @@ function message_success() {
     echo
 }
 
+# Prompt showing the current value as the default
 function message_option() {
     echo -e "$1 ${YELLOW}[$2]${NC}:"
+}
+
+# Prompt for a secret without showing the current value
+function message_secret() {
+    if [ -n "$2" ]; then
+        echo -e "$1 ${YELLOW}[press Enter to keep current]${NC}:"
+    else
+        echo -e "$1:"
+    fi
+}
+
+# Run a MySQL statement as root; MYSQL_PWD keeps the password off the command line
+function mysql_root() {
+    MYSQL_PWD="$mysql_password" mysql --user=root -e "$1"
+}
+
+# Only allow simple identifiers in database and user names, since they go into SQL statements
+function require_identifier() {
+    [[ "$2" =~ ^[A-Za-z0-9_]+$ ]] || message_abort "$1 may only contain letters, numbers and underscores."
+}
+
+# Escape a value for use inside a single-quoted SQL string (backslashes, then single quotes)
+function sql_escape() {
+    local value=${1//\\/\\\\}
+    printf "%s" "${value//\'/\'\'}"
 }
 
 # Colors
@@ -92,10 +118,12 @@ NC='\033[0m'
 # Global variables
 install_path="/opt/Steve"
 config_file="$install_path/.env"
+db_user_host="127.0.0.1" # Host the database user connects from (the bot runs on this machine)
+min_node_major=22
 
 # Exit if not executing in root
 if [[ $EUID -ne 0 ]]; then
-    message_abort "* This script must be executed with root privileges (sudo)." 1>&2
+    message_abort "This script must be executed with root privileges (sudo)."
 fi
 
 # Options
@@ -104,166 +132,143 @@ options=("1. Install - Use this if you have never installed Steve." "2. Reconfig
 select_option "${options[@]}"
 choice=$?
 if [ $choice -eq 0 ]; then # Install from scratch
-    # Check if folder already exists
-    cd /opt/
     [ -d "$install_path" ] && message_abort "Could not clone repository, directory '$install_path' already exists."
 
     # Install dependencies
-    apt update && apt install mariadb-server nodejs npm -y
+    apt update && apt install -y mariadb-server git curl || message_abort "Failed to install dependencies."
+    if ! command -v node >/dev/null; then
+        apt install -y nodejs || message_abort "Failed to install Node.js."
+    fi
+    node_major=$(node -p "process.versions.node.split('.')[0]")
+    if [ "$node_major" -lt "$min_node_major" ]; then
+        message_abort "Node.js $min_node_major or newer is required (found $(node -v)).  Install a newer version from https://nodejs.org or NodeSource, then re-run this script."
+    fi
 
     # Clone repository and install modules
-    git clone https://github.com/nathanlytang/Steve.git
-    cd Steve
-    npm install
-    npm run build
+    git clone https://github.com/nathanlytang/Steve.git "$install_path" || message_abort "Failed to clone repository."
+    cd "$install_path" || exit 1
+    corepack enable || message_abort "Failed to enable corepack (needed for pnpm)."
+    { pnpm install --frozen-lockfile && pnpm run build; } || message_abort "Failed to install and build Steve."
 
-    # Set variables
+    # Defaults
     DB_HOST='127.0.0.1'
     DB_PORT='3306'
     DB_DATABASE='stevebot'
     DB_USERNAME='stevebotuser'
     DB_PASSWORD=''
+    DISCORD_TOKEN=''
+    CLIENT_ID=''
 
 elif [ $choice -eq 1 ]; then # Reconfigure
-    # Check if folder already exists
     [ ! -d "$install_path" ] && message_abort "Installation of Steve Discord Bot could not be found."
-    cd $install_path
+    cd "$install_path" || exit 1
 
     # Get environment variables
     set -o allexport
-    source $config_file
+    # shellcheck source=/dev/null
+    source "$config_file"
     set +o allexport
-
 fi
 
 # Configure MariaDB/MySQL
 echo "Logging into MySQL with root"
-read -s -p "Enter MySQL root password: " mysql_password
+read -r -s -p "Enter MySQL root password: " mysql_password
+echo
 
 # Test connection to database
-while ! mysql --user=root --password=$mysql_password -e ";"; do
-    read -s -p "Can't connect, please retry: " mysql_password
+while ! mysql_root ";" 2>/dev/null; do
+    read -r -s -p "Can't connect, please retry: " mysql_password
+    echo
 done
-message_success "\nMySQL login successful."
+message_success "MySQL login successful."
 
 # Database
-if [ $choice -eq 0 ]; then
-    echo "Creating a new database..."
-fi
 message_option "Database host" "$DB_HOST"
-read -p "> " NEW_DB_HOST && echo
-NEW_DB_HOST=${NEW_DB_HOST:="$DB_HOST"}
+read -r -p "> " NEW_DB_HOST && echo
+NEW_DB_HOST=${NEW_DB_HOST:-"$DB_HOST"}
 message_option "Database port" "$DB_PORT"
-read -p "> " NEW_DB_PORT && echo
-NEW_DB_PORT=${NEW_DB_PORT:="$DB_PORT"}
-message_option "Database name" "$DB_DATABASE"
-read -p "> " NEW_DB_DATABASE && echo
-NEW_DB_DATABASE=${NEW_DB_DATABASE:="$DB_DATABASE"}
+read -r -p "> " NEW_DB_PORT && echo
+NEW_DB_PORT=${NEW_DB_PORT:-"$DB_PORT"}
 
-# Create database only on installation
-if [ "$NEW_DB_PASSWORD" == "$DB_PASSWORD" ] && [ $choice -eq 0 ]; then
-    mysql --user=root --password=$mysql_password -e "CREATE DATABASE $NEW_DB_DATABASE;"
-    if [ $(echo $?) != 0 ]; then
-        # If not successful
-        message_abort "Failed to create new database."
-        exit 1
-    fi
+if [ $choice -eq 0 ]; then
+    message_option "Database name" "$DB_DATABASE"
+    read -r -p "> " NEW_DB_DATABASE && echo
+    NEW_DB_DATABASE=${NEW_DB_DATABASE:-"$DB_DATABASE"}
+    require_identifier "Database name" "$NEW_DB_DATABASE"
+
+    # Create database only on installation
+    echo "Creating a new database..."
+    mysql_root "CREATE DATABASE \`$NEW_DB_DATABASE\`;" || message_abort "Failed to create new database."
     message_success "New database '$NEW_DB_DATABASE' successfully created."
+else
+    # Database names cannot be changed after creation
+    NEW_DB_DATABASE=$DB_DATABASE
 fi
 
 # Database user
-if [ $choice -eq 0 ]; then
-    echo "Creating a new database user..."
-fi
-
-# Get username
-message_option "Enter a username for the database user" "$DB_USERNAME"
-read -p "> " NEW_DB_USERNAME && echo
-NEW_DB_USERNAME=${NEW_DB_USERNAME:="$DB_USERNAME"}
+message_option "Username for the database user" "$DB_USERNAME"
+read -r -p "> " NEW_DB_USERNAME && echo
+NEW_DB_USERNAME=${NEW_DB_USERNAME:-"$DB_USERNAME"}
+require_identifier "Username" "$NEW_DB_USERNAME"
 
 # Check if username changed
 if [ "$NEW_DB_USERNAME" != "$DB_USERNAME" ] && [ $choice -eq 1 ]; then
-    # Change username
-    mysql --user=root --password=$mysql_password -e "USE mysql; RENAME USER '$DB_USERNAME'@'$DB_HOST' TO '$NEW_DB_USERNAME'@'$DB_HOST';"
-
-    # Check if successful
-    if [ $(echo $?) == 0 ]; then
-        message_success "Username successfully updated."
-    else
-        message_abort "Unable to update username."
-    fi
-    DB_USERNAME=$NEW_DB_USERNAME
+    require_identifier "Existing username" "$DB_USERNAME"
+    mysql_root "RENAME USER '$DB_USERNAME'@'$db_user_host' TO '$NEW_DB_USERNAME'@'$db_user_host';" \
+        || message_abort "Unable to update username."
+    message_success "Username successfully updated."
 fi
 
-# Get password
-message_option "Enter a unique password for the database user" "$DB_PASSWORD"
-read -p "> " NEW_DB_PASSWORD && echo
-NEW_DB_PASSWORD=${NEW_DB_PASSWORD:="$DB_PASSWORD"}
+# Get password (hidden, and the current one is never printed)
+message_secret "Password for the database user" "$DB_PASSWORD"
+read -r -s -p "> " NEW_DB_PASSWORD && echo
+NEW_DB_PASSWORD=${NEW_DB_PASSWORD:-"$DB_PASSWORD"}
+[ -z "$NEW_DB_PASSWORD" ] && message_abort "A database password is required."
+escaped_password=$(sql_escape "$NEW_DB_PASSWORD")
 
-# Check if password changed
-if [ "$NEW_DB_PASSWORD" != "$DB_PASSWORD" ] && [ $choice -eq 1 ]; then
-    # Change password
-    mysql --user=root --password=$mysql_password -e "USE mysql; ALTER USER '$DB_USERNAME'@'$DB_HOST' IDENTIFIED BY '$NEW_DB_PASSWORD'; FLUSH PRIVILEGES;"
-
-    # Check if successful
-    if [ $(echo $?) == 0 ]; then
-        message_success "Password successfully updated."
-    else
-        message_abort "Unable to update password."
-    fi
-    DB_PASSWORD=$NEW_DB_PASSWORD
-fi
-
-# Set username and password if installing
 if [ $choice -eq 0 ]; then
-    mysql --user=root --password=$mysql_password -e "USE mysql; CREATE USER '$NEW_DB_USERNAME'@'127.0.0.1' IDENTIFIED BY '$NEW_DB_PASSWORD';"
+    echo "Creating a new database user..."
+    mysql_root "CREATE USER '$NEW_DB_USERNAME'@'$db_user_host' IDENTIFIED BY '$escaped_password';" \
+        || message_abort "Failed to create new user."
+    message_success "New user '$NEW_DB_USERNAME' successfully created."
 
-    # Check if successful
-    if [ $(echo $?) == 0 ]; then
-        message_success "New user '$NEW_DB_USERNAME' successfully created."
-    else
-        message_abort "Failed to create new user."
-    fi
-fi
-
-# Assign permissions to user
-if [ $choice -eq 0 ]; then
     echo "Assigning database permissions to user..."
-    mysql --user=root --password=$mysql_password -e "USE mysql; GRANT ALL PRIVILEGES ON $NEW_DB_DATABASE.* TO '$NEW_DB_USERNAME'@'127.0.0.1' WITH GRANT OPTION; FLUSH PRIVILEGES;"
-
-    # Check if successful
-    if [ $(echo $?) == 0 ]; then
-        message_success "Permissions successfully granted to user '$NEW_DB_USERNAME' on database '$NEW_DB_DATABASE'."
-    else
-        message_abort "Failed to grant permissions to user '$NEW_DB_USERNAME' on database '$NEW_DB_DATABASE'."
-    fi
+    mysql_root "GRANT ALL PRIVILEGES ON \`$NEW_DB_DATABASE\`.* TO '$NEW_DB_USERNAME'@'$db_user_host'; FLUSH PRIVILEGES;" \
+        || message_abort "Failed to grant permissions to user '$NEW_DB_USERNAME' on database '$NEW_DB_DATABASE'."
+    message_success "Permissions successfully granted to user '$NEW_DB_USERNAME' on database '$NEW_DB_DATABASE'."
+elif [ "$NEW_DB_PASSWORD" != "$DB_PASSWORD" ]; then
+    mysql_root "ALTER USER '$NEW_DB_USERNAME'@'$db_user_host' IDENTIFIED BY '$escaped_password'; FLUSH PRIVILEGES;" \
+        || message_abort "Unable to update password."
+    message_success "Password successfully updated."
 fi
 
-# Get Discord Token
-message_option "Discord token" "$DISCORD_TOKEN"
-read -p "> " NEW_DISCORD_TOKEN && echo
-NEW_DISCORD_TOKEN=${NEW_DISCORD_TOKEN:="$DISCORD_TOKEN"}
+# Discord settings
+message_secret "Discord bot token" "$DISCORD_TOKEN"
+read -r -s -p "> " NEW_DISCORD_TOKEN && echo
+NEW_DISCORD_TOKEN=${NEW_DISCORD_TOKEN:-"$DISCORD_TOKEN"}
 
-# Get Discord Token
 message_option "Discord bot client ID" "$CLIENT_ID"
-read -p "> " NEW_CLIENT_ID && echo
-NEW_CLIENT_ID=${NEW_CLIENT_ID:="$CLIENT_ID"}
+read -r -p "> " NEW_CLIENT_ID && echo
+NEW_CLIENT_ID=${NEW_CLIENT_ID:-"$CLIENT_ID"}
 
-# Write variables to .env
-echo -e "Updating environment variables configuration..."
-
-# Empty existing file and rewrite contents
-true >$config_file
-echo "CLIENT_ID=$NEW_CLIENT_ID" >>$config_file
-echo "DISCORD_TOKEN=$NEW_DISCORD_TOKEN" >>$config_file
-echo "DB_HOST=$NEW_DB_HOST" >>$config_file
-echo "DB_PORT=$NEW_DB_PORT" >>$config_file
-echo "DB_DATABASE=$NEW_DB_DATABASE" >>$config_file
-echo "DB_USERNAME=$NEW_DB_USERNAME" >>$config_file
-echo "DB_PASSWORD=$NEW_DB_PASSWORD" >>$config_file
-if [ $(echo $?) == 0 ]; then
-    message_success "Configuration successfully updated."
+# Write variables to .env, keeping any other settings (WEBHOOK, TIMEZONE, etc.) already in the file
+echo "Updating environment variables configuration..."
+managed_keys="CLIENT_ID|DISCORD_TOKEN|DB_HOST|DB_PORT|DB_DATABASE|DB_USERNAME|DB_PASSWORD"
+tmp_file=$(mktemp)
+if [ -f "$config_file" ]; then
+    grep -Ev "^($managed_keys)=" "$config_file" >"$tmp_file" || true
 fi
+{
+    echo "CLIENT_ID=$NEW_CLIENT_ID"
+    echo "DISCORD_TOKEN=$NEW_DISCORD_TOKEN"
+    echo "DB_HOST=$NEW_DB_HOST"
+    echo "DB_PORT=$NEW_DB_PORT"
+    echo "DB_DATABASE=$NEW_DB_DATABASE"
+    echo "DB_USERNAME=$NEW_DB_USERNAME"
+    echo "DB_PASSWORD=$NEW_DB_PASSWORD"
+} >>"$tmp_file"
+{ install -m 600 "$tmp_file" "$config_file" && rm -f "$tmp_file"; } || message_abort "Failed to write $config_file."
+message_success "Configuration successfully updated."
 
 echo "Exiting setup program."
 exit 0

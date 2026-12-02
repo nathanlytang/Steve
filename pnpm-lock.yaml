@@ -39,6 +39,9 @@ importers:
         specifier: ^1.0.3
         version: 1.0.3
     devDependencies:
+      '@eslint/js':
+        specifier: ^9.38.0
+        version: 9.38.0
       '@types/node':
         specifier: ^24.9.1
         version: 24.9.1
@@ -51,6 +54,9 @@ importers:
       eslint:
         specifier: ^9.38.0
         version: 9.38.0
+      globals:
+        specifier: ^17.15.0
+        version: 17.15.0
       typescript:
         specifier: ^5.9.3
         version: 5.9.3
@@ -445,6 +451,10 @@ packages:
 
   globals@14.0.0:
     resolution: {integrity: sha512-oahGvuMGQlPw/ivIYBjVSrWAfWLBeku5tpPE2fOPLi+WHffIWbuh2tCjhyQhTBPMf5E9jDEH4FOmTYgYwbKwtQ==}
+    engines: {node: '>=18'}
+
+  globals@17.15.0:
+    resolution: {integrity: sha512-OyBOdPnzu9B2lFpums9/4wcyNHx4haAxY2X5PgO9LqCvXJgKYMMr/1y4TU7om/vTy4eYqRsVes1ZTJEJYKap8Q==}
     engines: {node: '>=18'}
 
   graphemer@1.4.0:
@@ -1165,6 +1175,8 @@ snapshots:
       is-glob: 4.0.3
 
   globals@14.0.0: {}
+
+  globals@17.15.0: {}
 
   graphemer@1.4.0: {}
 

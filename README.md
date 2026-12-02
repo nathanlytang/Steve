@@ -27,15 +27,19 @@ Invite Steve to your Discord server [here](https://discord.com/api/oauth2/author
 - Ensure the query port is port forwarded if not using server port.
 - Save and restart the proxy.
 ##### Unable to use Query
-If you cannot enable query on your server, run `/setup query <True|False>` to enable or disable querying. When query is disabled, Steve will instead use server pinging. Note that this may break some functionality (Player list will not be shown on Bungeecord servers).
+If you cannot enable query on your server (e.g. on Aternos), run `/setup query:False`. Steve will then use server pinging, which still shows the status and player count, but player lists may be partial.
 
 ### Use the Setup commands
-| Command                          | Description                                |
-| -------------------------------- | ------------------------------------------ |
-| `/setup ip <SERVER IP>`          | Set the server IP (URL also accepted)      |
-| `/setup port <SERVER PORT>`      | Set the server port (Default 25565)        |
-| `/setup name <SERVER NAME>`      | Give your server a name                    |
-| `/setup footer <FOOTER MESSAGE>` | Set a footer message for your status panel |
+Options can be combined, e.g. `/setup ip:play.example.com name:My Server`.
+
+| Command                     | Description                                         |
+| --------------------------- | --------------------------------------------------- |
+| `/setup ip:<SERVER IP>`     | Set the server IP or domain (`host:port` accepted)  |
+| `/setup port:<SERVER PORT>` | Set the server port (Default 25565)                 |
+| `/setup name:<SERVER NAME>` | Give your server a name                             |
+| `/setup footer:<MESSAGE>`   | Set a footer message for your status panel          |
+| `/setup query:<True/False>` | Use query (default) or ping                         |
+| `/setup clear:<SETTING>`    | Remove the saved IP, name or footer                 |
 
 
 ### Finish

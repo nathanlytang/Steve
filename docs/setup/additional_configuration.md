@@ -16,7 +16,8 @@ Group=YOUR_GROUP
 Type=simple
 
 WorkingDirectory=/opt/Steve
-ExecStart=npm run production
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/node /opt/Steve
 TimeoutStopSec=20
 KillMode=mixed
 Restart=on-failure
@@ -30,17 +31,18 @@ Replace YOUR_USERNAME and YOUR_GROUP with your Linux username and group.
 It is recommended to back up your database every so often, as to not lose any data in the event of a potential hardware or data failure.  To make backups easy, all you need to do is run the [backup script](https://github.com/nathanlytang/Steve/blob/master/scripts/backup.sh) to create a timedate backup file of the database.
 
 ### Setup
-The backup script should already be installed if you downloaded the zip file or cloned the repository.  In the script, you will find a section that looks like this:
+The backup script should already be installed if you downloaded the zip file or cloned the repository.  It takes these options:
+
+| Option | Description | Default |
+| ------ | ----------- | ------- |
+| `-u`   | Database user (required) | |
+| `-h`   | Database host (required) | |
+| `-d`   | Database name | `stevebot` |
+| `-o`   | Backup folder | `/opt/Steve/backups` |
+
+The password is read from the `DB_PASSWORD` environment variable (or prompted for), so it never shows up in the process list.  To run the backup script:
 ```bash
-# Variables
-DATABASE=stevebot # Name of your database
-BACKUP=/opt/Steve/backups # Path to your backup location
-DATE=$(date +"%Y-%m-%d-T%H-%M-%S") # Current date and time
-FILE=steve-bot-data-$DATE.sql # Backup file name
-```
-Change the `DATABASE` and `BACKUP` variables to match your configuration.  To run the backup script:
-```bash
-/opt/Steve/scripts/backup.sh -u stevebotuser -h 127.0.0.1 -p somePassword
+DB_PASSWORD='somePassword' /opt/Steve/scripts/backup.sh -u stevebotuser -h 127.0.0.1
 ```
 > **Note**:
 > Change the user and password to match the user and password you set up in the database.  Change the path to match the path to your backup script as well.
@@ -56,9 +58,9 @@ In the crontab file, add this line:
 ```bash
 # Create a backup of the database once a day
 
-# Change the user and password to match the user and password you set up in the database.
-# Change the path to match the path to your backup script as well.
-0 0 * * * /opt/Steve/scripts/backup.sh -u stevebotuser -h 127.0.0.1 -p somePassword
+# Reads DB_PASSWORD from the bot's .env file, so the password isn't stored in the crontab.
+# Change the user and paths to match your setup.
+0 0 * * * set -a; . /opt/Steve/.env; set +a; /opt/Steve/scripts/backup.sh -u stevebotuser -h 127.0.0.1
 ```
 
 Save and close the file.  Now, cron will automatically backup your database once a day at 00:00 (12AM).

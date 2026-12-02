@@ -21,7 +21,7 @@ Docker Setup Dependencies
 * Docker with Docker Compose
 
 Manual Setup/Install Script Dependencies
-* `Node.js v18` or higher with npm
+* `Node.js v22` or higher (pnpm is provided through corepack: run `corepack enable`)
 * `MySQL 8` or higher **or** `MariaDB v10.5` or higher
 * A Windows or Linux (Ubuntu and Debian tested) environment to run the bot
 
@@ -99,9 +99,10 @@ For easy deployment, we can take advantage of Docker Compose. If you do not wish
 ### Manual
 Next, we need to install the Node.js dependencies.
 ```bash
-# Install Node.js dependencies and build
-npm install
-npm run build
+# Enable pnpm, install Node.js dependencies and build
+corepack enable
+pnpm install --frozen-lockfile
+pnpm run build
 ```
 
 ### Database Setup
@@ -115,8 +116,10 @@ DB_PASSWORD=<DATABASE_PASSWORD_HERE>
 ### Running the bot
 The formal set up is complete!  All you need to do to start the bot is run the following command in the terminal:
 ```
-npm run production
+pnpm run production
 ```
+
+Slash commands are registered automatically every time the bot starts.
 
 > **Note**:
 > Due to Discord's slow public slash command registration, it may take up to an hour before commands are available on the first run of the bot.  Subsequent startups of the bot will have commands instantly available.

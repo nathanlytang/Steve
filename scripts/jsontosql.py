@@ -1,18 +1,24 @@
+"""Migrate legacy env.json guild settings into the guild_data table.
+
+Usage: jsontosql.py <host> <port> <database> <username>
+The password is prompted for so it doesn't appear in the process list or shell history.
+"""
+import getpass
 import json
-import mariadb
 import sys
 
+import mariadb
 
-def usage(PROG_NAME):
-    if len(sys.argv) != 6:
-        print(
-            f"Usage: {PROG_NAME} <host> <port> <database> <username> <password>")
+
+def usage(prog_name):
+    if len(sys.argv) != 5:
+        print(f"Usage: {prog_name} <host> <port> <database> <username>")
         sys.exit(1)
 
 
 def connect(argv):
-    # Connect to MariaDB Platform
-    host, port, database, user, password = map(str, (argv))
+    host, port, database, user = argv
+    password = getpass.getpass("Database password: ")
 
     try:
         connection = mariadb.connect(
@@ -21,56 +27,48 @@ def connect(argv):
             database=database,
             user=user,
             password=password,
-
         )
     except mariadb.Error as e:
         print(f"Error connecting to MariaDB Platform: {e}")
         sys.exit(1)
 
-    # Get Cursor
-    cursor = connection.cursor()
-    return connection, cursor
+    return connection, connection.cursor()
 
 
 def main(connection, cursor):
-    # Open JSON file and convert contents to dict
-    path = input('Path to JSON: ')
-    # path = "../src/env.json"
+    path = input("Path to JSON: ")
     with open(path, encoding="UTF-8") as json_file:
         data = json.load(json_file)
 
-    # columns = input('Enter SQL columns separated by comma (no space): ')
-    # rows = input('Enter JSON elements in the same order as the SQL columns separated by comma (no space): ')
-    # columns = columns.strip().split(',')
-    # rows = rows.strip().split(',')
-    # if len(columns) != len(rows):
-    #     print("Number of SQL columns and JSON elements must match")
-    #     sys.exit(1)
-
-    # count = len(columns)
-
-    # Insert into SQL
     count = 0
     try:
-        for i in data:
-            # cursor.execute("INSERT INTO ? (" + ",".join(count * ["?"]) + ") VALUES(" + ",".join(count * ["?"]) + "); ", (columns, rows))
-            cursor.execute(' INSERT INTO guild_data (guild_id, query, port, url, name, footer, prefix) VALUES (?, ?, ?, ?, ?, ?, ?) ', (i, data[i]['query'], data[i]['port'], data[i]['url'], data[i]['serverName'], data[i]['footer'], data[i]['prefix']))
-            count += 1
-
-        cursor.execute(' SELECT * FROM guild_data ')
-        rows = cursor.fetchall()
-        for i in rows:
-            print(*i, sep=" | ")
+        for guild_id, guild in data.items():
+            # INSERT IGNORE so re-running the migration doesn't fail on guilds that already exist
+            cursor.execute(
+                "INSERT IGNORE INTO guild_data (guild_id, query, port, url, name, footer) VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    guild_id,
+                    guild.get("query", 1),
+                    str(guild.get("port", "25565")),
+                    guild.get("url", ""),
+                    guild.get("serverName", ""),
+                    guild.get("footer", ""),
+                ),
+            )
+            count += cursor.rowcount
 
         connection.commit()
-        print("JSON successfully converted to SQL:")
-        print(f"Changed {count} rows.")
-    except:
-        print("Error: Unable to convert JSON to SQL")
+        print(f"JSON successfully converted to SQL.  Inserted {count} of {len(data)} guilds.")
+    except (mariadb.Error, AttributeError, TypeError) as e:
+        connection.rollback()
+        print(f"Error: Unable to convert JSON to SQL, no changes were made: {e}")
+        sys.exit(1)
+
 
 if __name__ == "__main__":
-    PROG_NAME = sys.argv[0]
-    usage(PROG_NAME)
+    usage(sys.argv[0])
     connection, cursor = connect(sys.argv[1:])
-    main(connection, cursor)
-    connection.close()
+    try:
+        main(connection, cursor)
+    finally:
+        connection.close()

@@ -29,10 +29,10 @@ Next, we will create a new database.  We will call it `stevebot` here, but it ca
 CREATE DATABASE stevebot;
 ```
 
-### Assign permisisons
+### Assign permissions
 Next, we assign permissions to the user we just created so they have access to the `stevebot` database.
 ```sql
-GRANT ALL PRIVILEGES ON stevebot.* TO 'stevebotuser'@'127.0.0.1' WITH GRANT OPTION;
+GRANT ALL PRIVILEGES ON stevebot.* TO 'stevebotuser'@'127.0.0.1';
 FLUSH PRIVILEGES;
 ```
 

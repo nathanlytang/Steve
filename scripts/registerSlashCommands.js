@@ -9,7 +9,7 @@ const __filename = url.fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 export async function register(local = false, prod = true) {
-	const commandPath = local ? "../dist/src/lib" : "../src/lib"
+	const commandPath = local ? "../dist/src/lib" : "../src/lib";
 	const commands = [];
 	const commandFiles = fs
 		.readdirSync(path.join(__dirname, commandPath))
