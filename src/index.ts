@@ -11,6 +11,7 @@ import { Logger } from "log2discord";
 import { pool } from "../db/index.js";
 import query from "../db/query.js";
 import { safeReply } from "./util/reply.js";
+import { COLORS, FOOTER_CREDIT, ICON_URL, steveEmbed } from "./util/theme.js";
 import { Command } from "../types";
 
 const __filename = url.fileURLToPath(import.meta.url);
@@ -33,7 +34,7 @@ let logger: Logger | undefined;
 if (process.env.WEBHOOK) {
     logger = new Logger({
         webhook: process.env.WEBHOOK,
-        icon: "https://i.imgur.com/gb5oeQt.png",
+        icon: ICON_URL,
         name: "Steve (Logs)",
         pid: true,
         host: true,
@@ -91,13 +92,15 @@ client.on("guildCreate", async (guild) => {
     if (!checkBotHasPermissions(guild)) return; // Check if bot has permission
 
     // Send welcome embed message
-    const welcomeEmbed = new Discord.EmbedBuilder()
-        .setColor("#62B36F")
-        .setAuthor({ name: "Steve", iconURL: "https://i.imgur.com/gb5oeQt.png" })
+    const welcomeEmbed = steveEmbed(COLORS.success)
         .setDescription(
-            `Hello! I'm Steve, a bot designed to get and display your Minecraft server status!  Thanks for adding me to your server.  To view all my available commands, use \`/help\`.`
+            "Hello! I'm Steve, a bot that shows your Minecraft server's status right in Discord.  Thanks for adding me!"
         )
-        .setFooter({ text: "Made by Alienics#5796 👾" });
+        .addFields({
+            name: "Get started",
+            value: "An administrator can run `/setup ip:<your server address>` to connect me to your server.  Then anyone can use `/status` and `/ip`.  Use `/help` to see every command.",
+        })
+        .setFooter({ text: FOOTER_CREDIT });
     await sendToSystemChannel(guild, { embeds: [welcomeEmbed] });
 });
 
@@ -133,10 +136,9 @@ client.on("interactionCreate", async (interaction: Discord.Interaction) => {
 
     // Check if author has permission to execute commands
     if (command.permissions && !interaction.memberPermissions.has(command.permissions)) {
-        const adminEmbed = new Discord.EmbedBuilder()
-            .setColor("#E74C3C")
-            .setAuthor({ name: "Steve", iconURL: "https://i.imgur.com/gb5oeQt.png" })
-            .setDescription(`Only administrators can make changes to Steve!`);
+        const adminEmbed = steveEmbed(COLORS.error).setDescription(
+            `Only server administrators can use \`/${interaction.commandName}\`.`
+        );
         await safeReply(interaction, { embeds: [adminEmbed], ephemeral: true });
         return;
     }
@@ -148,7 +150,7 @@ client.on("interactionCreate", async (interaction: Discord.Interaction) => {
         console.error(`Error executing /${interaction.commandName}:`, err);
         logger?.error({ message: `Error executing /${interaction.commandName}`, error: err instanceof Error ? err : new Error(String(err)) });
         const errorEmbed = new Discord.EmbedBuilder()
-            .setColor("#E74C3C")
+            .setColor(COLORS.error)
             .setDescription("Something went wrong while running that command.  Please try again in a few minutes.");
         await safeReply(interaction, { embeds: [errorEmbed], ephemeral: true });
     }
@@ -220,14 +222,6 @@ function checkBotHasPermissions(guild: Discord.Guild): boolean {
     }
     if (!me.permissions.has(PermissionsBitField.Flags.SendMessages)) {
         console.log(`Server ${guild.id} (${guild.name}): No permission to send messages.`);
-        return false;
-    }
-    if (!me.permissions.has(PermissionsBitField.Flags.UseApplicationCommands)) {
-        console.log(`Server ${guild.id} (${guild.name}): No permission to send application commands.`);
-        sendToSystemChannel(
-            guild,
-            "Please enable the `Use Application Commands` permission for the Steve role in your Discord server settings!"
-        );
         return false;
     }
     if (!me.permissions.has(PermissionsBitField.Flags.EmbedLinks)) {

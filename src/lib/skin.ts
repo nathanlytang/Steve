@@ -1,5 +1,6 @@
 import Discord, { MessageFlags, PermissionFlagsBits } from "discord.js";
 import { SlashCommandBuilder } from "@discordjs/builders";
+import { COLORS, errorEmbed } from "../util/theme.js";
 import { CommandOptions, PlayerInfo, SkinInfo } from "../../types";
 
 const USERNAME_PATTERN = /^[A-Za-z0-9_]{1,16}$/;
@@ -13,10 +14,6 @@ export const data = new SlashCommandBuilder()
     .addStringOption((option) =>
         option.setName("username").setDescription("Minecraft Player Username").setRequired(true).setMaxLength(16)
     );
-
-function errorEmbed(title: string, description: string) {
-    return new Discord.EmbedBuilder().setColor("#E74C3C").setTitle(title).setDescription(description);
-}
 
 export async function execute(options: CommandOptions) {
     const { serverID, interaction } = options;
@@ -86,7 +83,7 @@ export async function execute(options: CommandOptions) {
     // Create and send skin grab embed
     const playerName = Discord.escapeMarkdown(playerInfo.name);
     const skinEmbed = new Discord.EmbedBuilder()
-        .setColor("#62B36F")
+        .setColor(COLORS.success)
         .setTitle(`${playerName}'s Minecraft Skin`)
         .setThumbnail(`https://crafatar.com/renders/body/${playerInfo.id}?overlay=true`)
         .setImage(skin ?? `https://crafatar.com/skins/${playerInfo.id}`)

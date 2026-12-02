@@ -7,6 +7,8 @@ import Query from "mcquery/lib/index.js";
 //@ts-ignore No types available
 import mcping from "mcping-js";
 import query from "../../db/query.js";
+import { formatAddress } from "../util/address.js";
+import { COLORS, errorEmbed, inlineCode, notSetUpEmbed } from "../util/theme.js";
 import { CommandOptions } from "../../types";
 
 const __filename = url.fileURLToPath(import.meta.url);
@@ -28,6 +30,8 @@ interface ServerStatus {
     max: number;
     players: string[] | null;
     favicon?: string;
+    /** Query was enabled but didn't respond, so these results came from ping */
+    queryFailed?: boolean;
 }
 
 /**
@@ -60,22 +64,30 @@ async function queryServer(host: string, port: number): Promise<any> {
 }
 
 /**
- * Get a normalised server status using either query or ping
+ * Get a normalised server status using either query or ping.
+ * If query fails, falls back to ping so a server with query disabled still shows as online.
  */
 async function getStatus(host: string, port: number, useQuery: boolean): Promise<ServerStatus> {
     if (useQuery) {
-        const stat = await queryServer(host, port);
-        // Ping is only used for the favicon here, so failure is not fatal
-        const ping = await pingServer(host, port).catch(() => null);
-        return {
-            version: String(stat.version || "Unknown"),
-            online: Number(stat.numplayers) || 0,
-            max: Number(stat.maxplayers) || 0,
-            players: Array.isArray(stat.player_) ? stat.player_.map(String) : null,
-            favicon: ping?.favicon,
-        };
+        try {
+            const stat = await queryServer(host, port);
+            // Ping is only used for the favicon here, so failure is not fatal
+            const ping = await pingServer(host, port).catch(() => null);
+            return {
+                version: String(stat.version || "Unknown"),
+                online: Number(stat.numplayers) || 0,
+                max: Number(stat.maxplayers) || 0,
+                players: Array.isArray(stat.player_) ? stat.player_.map(String) : null,
+                favicon: ping?.favicon,
+            };
+        } catch {
+            return { ...(await getPingStatus(host, port)), queryFailed: true };
+        }
     }
+    return getPingStatus(host, port);
+}
 
+async function getPingStatus(host: string, port: number): Promise<ServerStatus> {
     const res = await pingServer(host, port);
     return {
         version: String(res.version?.name || "Unknown"),
@@ -135,21 +147,28 @@ export async function execute(options: CommandOptions) {
     // Get server settings
     let row;
     try {
-        const rows = await query(pool, "SELECT url, port, query, footer FROM guild_data WHERE guild_id = ?", [serverID]);
+        const rows = await query(pool, "SELECT url, port, query, name, footer FROM guild_data WHERE guild_id = ?", [
+            serverID,
+        ]);
         row = rows[0];
     } catch (err) {
         console.error(`Failed to fetch server info: ${err}`);
-        const fetchFailEmbed = new Discord.EmbedBuilder()
-            .setColor("#E74C3C")
-            .setTitle("Failed to get server information")
-            .setDescription("Failed to get server information.  Please try again in a few minutes.");
-        return interaction.editReply({ embeds: [fetchFailEmbed] });
+        return interaction.editReply({
+            embeds: [errorEmbed("Failed to get server information", "Please try again in a few minutes.")],
+        });
     }
 
-    if (!row || !row.url) {
-        return interaction.editReply({
-            content: `Your server IP has not been set up!  Please use \`/setup\` to get the setup information.`,
-        });
+    if (!row?.url) {
+        const isAdmin = interaction.memberPermissions?.has(PermissionFlagsBits.Administrator) ?? false;
+        return interaction.editReply({ embeds: [notSetUpEmbed(isAdmin)] });
+    }
+
+    // Same title and address line for online and offline, so it's always clear which server this is
+    const address = formatAddress(row.url, row.port);
+    const title = row.name ? `${Discord.escapeMarkdown(row.name)} Status` : "Minecraft Server Status";
+    const statusEmbed = new Discord.EmbedBuilder().setTitle(title).setDescription(inlineCode(address));
+    if (row.footer) {
+        statusEmbed.setFooter({ text: row.footer });
     }
 
     // Contact the Minecraft server
@@ -158,30 +177,27 @@ export async function execute(options: CommandOptions) {
         status = await getStatus(row.url, Number(row.port), Boolean(row.query));
     } catch (err) {
         console.log(`Server ${serverID} (${interaction.guild?.name}): Minecraft server unreachable: ${err}`);
-        const offlineEmbed = new Discord.EmbedBuilder()
-            .setColor("#E74C3C")
-            .setTitle("Server Status")
-            .addFields(
-                { name: "Status", value: `Offline`, inline: true },
-                { name: "Version", value: `Unknown`, inline: true },
-                { name: "Players", value: `None`, inline: true }
-            );
-        return interaction.editReply({ embeds: [offlineEmbed] });
+        statusEmbed.setColor(COLORS.error).addFields(
+            { name: "Status", value: "🔴 Offline", inline: true },
+            { name: "Version", value: "Unknown", inline: true },
+            { name: "Players", value: "None", inline: true }
+        );
+        return interaction.editReply({ embeds: [statusEmbed] });
     }
 
-    // Create and send server online embed
-    const statusEmbed = new Discord.EmbedBuilder()
-        .setColor("#2ECC71")
-        .setTitle("Minecraft Server Status")
+    statusEmbed
+        .setColor(COLORS.success)
         .setThumbnail("attachment://favicon.png")
         .addFields(
-            { name: "Status", value: `Online`, inline: true },
+            { name: "Status", value: "🟢 Online", inline: true },
             { name: "Version", value: Discord.escapeMarkdown(stripFormatting(status.version)) || "Unknown", inline: true },
             { name: "Players", value: `${status.online}/${status.max}`, inline: true },
-            { name: "List", value: formatPlayerList(status), inline: true }
+            { name: "Player list", value: formatPlayerList(status) }
         );
-    if (row.footer) {
-        statusEmbed.setFooter({ text: row.footer });
+    if (status.queryFailed) {
+        statusEmbed.setDescription(
+            `${inlineCode(address)}\n-# Query isn't responding, so the player list may be partial.  Admins: enable query or run \`/setup query:False\`.`
+        );
     }
     return interaction.editReply({ embeds: [statusEmbed], files: [faviconAttachment(status.favicon)] });
 }

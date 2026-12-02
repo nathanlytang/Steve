@@ -1,7 +1,8 @@
-import Discord, { PermissionsBitField, PermissionFlagsBits } from "discord.js";
+import Discord, { MessageFlags, PermissionsBitField, PermissionFlagsBits } from "discord.js";
 import { SlashCommandBuilder } from "@discordjs/builders";
 import query from "../../db/query.js";
 import { isNonPublicAddress, parseAddress } from "../util/address.js";
+import { COLORS, errorEmbed, inlineCode, steveEmbed } from "../util/theme.js";
 import { CommandOptions } from "../../types";
 
 const MAX_NAME_LENGTH = 50;
@@ -12,38 +13,91 @@ export const permissions = PermissionsBitField.Flags.Administrator;
 export const description = "Get server setup";
 export const data = new SlashCommandBuilder()
     .setName("setup")
-    .setDescription("Get setup information for Steve")
-    .setDefaultMemberPermissions(PermissionFlagsBits.UseApplicationCommands)
+    .setDescription("Set up Steve for your Minecraft server (run with no options for instructions)")
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
     .addStringOption((option) =>
-        option.setName("ip").setDescription("Minecraft server IP address").setMaxLength(260)
+        option
+            .setName("ip")
+            .setDescription("Server address, e.g. play.example.com or play.example.com:25566")
+            .setMaxLength(260)
     )
     .addIntegerOption((option) =>
-        option.setName("port").setDescription("Minecraft server port number").setMinValue(1).setMaxValue(65535)
+        option
+            .setName("port")
+            .setDescription("Server port (default 25565), used for both query and ping")
+            .setMinValue(1)
+            .setMaxValue(65535)
     )
     .addStringOption((option) =>
-        option.setName("name").setDescription("Minecraft server name").setMaxLength(MAX_NAME_LENGTH)
+        option.setName("name").setDescription("Server name shown in /ip").setMaxLength(MAX_NAME_LENGTH)
     )
     .addStringOption((option) =>
-        option.setName("footer").setDescription("Minecraft server footer").setMaxLength(MAX_FOOTER_LENGTH)
+        option.setName("footer").setDescription("Short message shown under /status").setMaxLength(MAX_FOOTER_LENGTH)
     )
-    .addBooleanOption((option) => option.setName("query").setDescription("Enable or disable query"));
+    .addBooleanOption((option) =>
+        option.setName("query").setDescription("True to use query (full player list), False to use ping")
+    )
+    .addStringOption((option) =>
+        option
+            .setName("clear")
+            .setDescription("Remove a saved setting")
+            .addChoices(
+                { name: "IP address", value: "url" },
+                { name: "Name", value: "name" },
+                { name: "Footer", value: "footer" }
+            )
+    );
 
 type Column = "url" | "port" | "name" | "footer" | "query";
+
+const CLEAR_LABELS: Record<string, string> = { url: "IP address", name: "Name", footer: "Footer" };
+
+function instructionsEmbed() {
+    return steveEmbed(COLORS.success, "Steve Setup")
+        .setDescription(
+            "Add any of these options to `/setup` to change a setting.  You can set several at once, e.g. `/setup ip:play.example.com name:My Server`."
+        )
+        .addFields(
+            {
+                name: "Options",
+                value: [
+                    "`ip` — Your server's public address (IP or domain)",
+                    "`port` — Server port, if not 25565",
+                    "`name` — Server name shown in `/ip`",
+                    "`footer` — Short message shown under `/status`",
+                    "`query` — Use query (True) or ping (False)",
+                    "`clear` — Remove the IP, name or footer",
+                ].join("\n"),
+            },
+            {
+                name: "Enabling query (recommended)",
+                value: [
+                    "Query lets Steve show every online player.  Steve uses **one port** for both query and ping, so the query port must match the server port.",
+                    "**Vanilla / Paper:** in `server.properties`, set `enable-query=true` and make `query.port` equal `server.port`.",
+                    "**BungeeCord / Velocity:** enable query in the proxy config and make the query port equal the proxy port.",
+                    "Save and restart the server.",
+                ].join("\n"),
+            },
+            {
+                name: "Can't enable query?",
+                value: "Hosts like **Aternos** don't allow it.  Run `/setup query:False` and Steve will use ping instead.  Ping still shows the status and player count, but player lists may be partial.",
+            }
+        );
+}
 
 export async function execute(options: CommandOptions) {
     const { pool, serverID, interaction } = options;
     console.log(`Server ${serverID} (${interaction.guild?.name}) sent setup command`);
 
-    await interaction.deferReply();
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
-    const settingsModifiedEmbed = new Discord.EmbedBuilder()
-        .setColor("#2ECC71")
-        .setAuthor({ name: "Steve Setup", iconURL: "https://i.imgur.com/gb5oeQt.png" })
-        .setDescription(`The following settings have been modified:`);
+    const settingsModifiedEmbed = steveEmbed(COLORS.success, "Steve Setup").setDescription(
+        "The following settings have been modified:"
+    );
     const errorEmbeds: Discord.EmbedBuilder[] = [];
 
     function rejectInput(title: string, description: string) {
-        errorEmbeds.push(new Discord.EmbedBuilder().setColor("#E74C3C").setTitle(title).setDescription(description));
+        errorEmbeds.push(errorEmbed(title, description));
     }
 
     /**
@@ -56,7 +110,10 @@ export async function execute(options: CommandOptions) {
             settingsModifiedEmbed.addFields({ name: label, value: successMessage });
         } catch (err) {
             console.error(`Error setting ${column} for server ${serverID} (${interaction.guild?.name}):`, err);
-            settingsModifiedEmbed.addFields({ name: `⛔ ${label}`, value: `There was an error setting the ${label.toLowerCase()}!` });
+            settingsModifiedEmbed.addFields({
+                name: `⛔ ${label}`,
+                value: `There was an error saving the ${label.toLowerCase()}.  Please try again in a few minutes.`,
+            });
         }
     }
 
@@ -66,40 +123,21 @@ export async function execute(options: CommandOptions) {
         name: interaction.options.getString("name"),
         footer: interaction.options.getString("footer"),
         query: interaction.options.getBoolean("query"),
+        clear: interaction.options.getString("clear"),
     };
 
     if (Object.values(args).every((value) => value === null)) {
-        // Display setup instructions
-        const setupEmbed = new Discord.EmbedBuilder()
-            .setColor("#62B36F")
-            .setAuthor({ name: "Steve Setup Instructions", iconURL: "https://i.imgur.com/gb5oeQt.png" })
-            .setDescription(`Follow these commands to set Steve up for your server!`)
-            .addFields({
-                name: "Vanilla",
-                value: "- In your `server.properties` file, set `enable-query` to `true`.\n- In `server.properties`, ensure `query.port` is the same as `server.port`.\n- Ensure the query port is port forwarded if not using server port.\n- Save and restart the server.",
-            })
-            .addFields({
-                name: "Bungeecord",
-                value: "- In `config.yml`, set `query_enabled` to `true`.\n- In `config.yml`, ensure `query_port` is the same as server port (`host` port)\n- Ensure the query port is port forwarded if not using server port.\n- Save and restart the proxy.",
-            })
-            .addFields(
-                {
-                    name: "Commands",
-                    value: `/setup ip <Server IP>\n/setup port <Query Port>\n/setup name <Server name>\n/setup footer <Footer message>\n`,
-                    inline: true,
-                },
-                {
-                    name: "Description",
-                    value: "Set the server IP (IP or URL accepted)\nSet the server port (Default 25565)\nSet your server name\nSet a footer message\n",
-                    inline: true,
-                },
-                {
-                    name: "Unable to use Query?",
-                    value: `If you cannot enable query on your server, run \`/setup query <True|False>\` to enable or disable querying.  When query is disabled, Steve will instead use server pinging.  Note that this may break some functionality (Player list will not be shown on Bungeecord servers).  If you are using a service like **Aternos**, server querying *must* be set to \`False\`.`,
-                },
-                { name: "Note", value: "Do not include the `<` and the `>` characters when using the setup commands." }
-            );
-        return interaction.editReply({ embeds: [setupEmbed] });
+        return interaction.editReply({ embeds: [instructionsEmbed()] });
+    }
+
+    // Skip clearing a field that is also being set in the same command; the new value replaces it anyway
+    const settingSameField =
+        (args.clear === "url" && args.ip !== null) ||
+        (args.clear === "name" && args.name !== null) ||
+        (args.clear === "footer" && args.footer !== null);
+    if (args.clear !== null && CLEAR_LABELS[args.clear] && !settingSameField) {
+        const label = CLEAR_LABELS[args.clear];
+        await updateSetting(args.clear as Column, "", label, `${label} removed.`);
     }
 
     if (args.query !== null) {
@@ -107,9 +145,7 @@ export async function execute(options: CommandOptions) {
             "query",
             args.query ? 1 : 0,
             "Query",
-            args.query
-                ? "Server querying enabled!  Server querying will be used instead of ping."
-                : "Server querying disabled!  Server pinging will be used instead."
+            args.query ? "Query enabled.  Steve will query your server." : "Query disabled.  Steve will ping your server instead."
         );
     }
 
@@ -117,16 +153,16 @@ export async function execute(options: CommandOptions) {
         const address = parseAddress(args.ip);
         if (!address) {
             rejectInput(
-                "Invalid IP Address",
-                "That doesn't look like a valid IP address or domain (for example `play.example.com` or `203.0.113.5`).  No changes to the IP address have been made."
+                "Invalid IP address",
+                "That doesn't look like a valid IP address or domain (for example `play.example.com` or `203.0.113.5`).  The IP address was not changed."
             );
         } else if (isNonPublicAddress(address.host)) {
             rejectInput(
-                "Invalid IP Address",
-                "The IP address entered is a private or local address, so Steve cannot reach your server.  Please port forward your server and use your public IP address or domain instead.  No changes to the IP address have been made."
+                "Private IP address",
+                "That is a private or local address, so Steve can't reach it from the internet.  Port forward your server and use your public IP address or domain instead.  The IP address was not changed."
             );
         } else {
-            await updateSetting("url", address.host, "IP address", `Server IP set to \`${address.host}\``);
+            await updateSetting("url", address.host, "IP address", `Server IP set to ${inlineCode(address.host)}`);
             // Accept "host:port" as a shorthand when no separate port was given
             if (address.port !== null && args.port === null) {
                 args.port = address.port;
@@ -135,31 +171,35 @@ export async function execute(options: CommandOptions) {
     }
 
     if (args.port !== null) {
-        await updateSetting("port", String(args.port), "Port", `Server port set to \`${args.port}\``);
+        await updateSetting("port", String(args.port), "Port", `Server port set to ${inlineCode(args.port)}`);
     }
 
     if (args.name !== null) {
         const serverName = args.name.trim();
         if (serverName.length === 0) {
-            rejectInput("Invalid name", "The server name cannot be empty.  No changes to the name have been made.");
+            rejectInput("Invalid name", "The server name can't be empty.  To remove it, use `/setup clear:Name`.");
         } else {
-            await updateSetting("name", serverName, "Name", `Server name set to \`${serverName}\``);
+            await updateSetting("name", serverName, "Name", `Server name set to ${inlineCode(serverName)}`);
         }
     }
 
     if (args.footer !== null) {
         let footer = args.footer.trim();
-        // Magic words clear the footer
+        // Kept for backwards compatibility; /setup clear:Footer is the documented way
         if (footer === "remove" || footer === "delete") footer = "";
         await updateSetting(
             "footer",
             footer,
             "Footer",
-            footer.length === 0 ? "Server footer successfully removed!" : `Server footer set to \`${footer}\``
+            footer.length === 0 ? "Footer removed." : `Server footer set to ${inlineCode(footer)}`
         );
     }
 
     // Only show the "modified" embed if something was actually modified
     const embeds = settingsModifiedEmbed.data.fields?.length ? [settingsModifiedEmbed, ...errorEmbeds] : errorEmbeds;
+    if (embeds.length === 0) {
+        // e.g. an unknown "clear" value
+        return interaction.editReply({ embeds: [instructionsEmbed()] });
+    }
     return interaction.editReply({ embeds });
 }

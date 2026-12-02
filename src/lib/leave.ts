@@ -8,6 +8,7 @@ import Discord, {
     PermissionsBitField,
 } from "discord.js";
 import { SlashCommandBuilder } from "@discordjs/builders";
+import { COLORS, steveEmbed } from "../util/theme.js";
 import { CommandOptions } from "../../types";
 
 const CONFIRM_TIMEOUT_MS = 30_000;
@@ -18,16 +19,14 @@ export const description = "Leave the server";
 export const data = new SlashCommandBuilder()
     .setName("leave")
     .setDescription("Trigger Steve to leave this Discord server")
-    .setDefaultMemberPermissions(PermissionFlagsBits.UseApplicationCommands);
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator);
 
 export async function execute(options: CommandOptions) {
     const { serverID, interaction, invite } = options;
     console.log(`Server ${serverID} (${interaction.guild?.name}) sent leave command`);
 
     // Ask for confirmation, since leaving also deletes this server's settings
-    const confirmEmbed = new Discord.EmbedBuilder()
-        .setColor("#E74C3C")
-        .setAuthor({ name: "Steve", iconURL: "https://i.imgur.com/gb5oeQt.png" })
+    const confirmEmbed = steveEmbed(COLORS.error)
         .setTitle("Remove Steve from this server?")
         .setDescription(
             "Steve will leave this server and **delete its saved settings** (IP, port, name and footer). This cannot be undone."
@@ -53,23 +52,20 @@ export async function execute(options: CommandOptions) {
     } catch {
         // Timed out
         const timeoutEmbed = new Discord.EmbedBuilder()
-            .setColor("#95A5A6")
+            .setColor(COLORS.neutral)
             .setDescription("No response, so Steve is staying. Run `/leave` again if you still want to remove Steve.");
         return interaction.editReply({ embeds: [timeoutEmbed], components: [] });
     }
 
     if (click.customId === "leave_cancel") {
-        const cancelEmbed = new Discord.EmbedBuilder().setColor("#62B36F").setDescription("Cancelled. Steve is staying!");
+        const cancelEmbed = new Discord.EmbedBuilder().setColor(COLORS.success).setDescription("Cancelled. Steve is staying!");
         return click.update({ embeds: [cancelEmbed], components: [] });
     }
 
-    await click.update({ embeds: [new Discord.EmbedBuilder().setColor("#62B36F").setDescription("Leaving…")], components: [] });
+    await click.update({ embeds: [new Discord.EmbedBuilder().setColor(COLORS.success).setDescription("Leaving…")], components: [] });
 
     // Public goodbye so the rest of the server knows what happened
-    const leaveEmbed = new Discord.EmbedBuilder()
-        .setColor("#62B36F")
-        .setAuthor({ name: "Steve", iconURL: "https://i.imgur.com/gb5oeQt.png" })
-        .setDescription(`Goodbye! Click [here](${invite} "Invite Steve") to invite me again.`);
+    const leaveEmbed = steveEmbed(COLORS.success).setDescription(`Goodbye! Click [here](${invite} "Invite Steve") to invite me again.`);
     await interaction.followUp({ embeds: [leaveEmbed] });
     return interaction.guild?.leave();
 }

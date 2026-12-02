@@ -74,3 +74,11 @@ export function isNonPublicAddress(host: string): boolean {
 
     return false;
 }
+
+/**
+ * Format a stored host/port for display, omitting the default port and bracketing IPv6 addresses
+ */
+export function formatAddress(host: string, port: string | number): string {
+    const displayHost = net.isIPv6(host) ? `[${host}]` : host;
+    return String(port) === "25565" ? displayHost : `${displayHost}:${port}`;
+}

@@ -1,6 +1,7 @@
-import Discord, { PermissionFlagsBits, PermissionsBitField } from "discord.js";
+import Discord, { MessageFlags, PermissionFlagsBits, PermissionsBitField } from "discord.js";
 import { SlashCommandBuilder } from "@discordjs/builders";
 import { query } from "../../db/query.js";
+import { COLORS, errorEmbed, notSetUpEmbed, steveEmbed } from "../util/theme.js";
 import { CommandOptions } from "../../types";
 
 export const name = "settings";
@@ -9,58 +10,38 @@ export const description = "Get server settings";
 export const data = new SlashCommandBuilder()
     .setName("settings")
     .setDescription("Display the current server settings")
-    .setDefaultMemberPermissions(PermissionFlagsBits.UseApplicationCommands);
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator);
 
 export async function execute(options: CommandOptions) {
     const { pool, serverID, interaction } = options;
     console.log(`Server ${serverID} (${interaction.guild?.name}) sent settings command`);
 
-    // Execute SQL
+    let row;
     try {
-        const sql = "SELECT * FROM guild_data WHERE guild_id = ?;";
-        const vars = [serverID];
-        const rows = await query(pool, sql, vars);
-        // A missing row means the guild has never been set up
-        const row = rows[0] ?? { name: "", port: "25565", query: 1, url: "", footer: "" };
-
-        let serverName: string = Discord.escapeMarkdown(row.name ?? "");
-        const serverPort: string = row.port;
-        const serverQuery: number = row.query;
-        let serverURL: string = Discord.escapeMarkdown(row.url ?? "");
-        let serverFooter: string = Discord.escapeMarkdown(row.footer ?? "");
-
-        // If guild not set up
-        if (serverName == "" && serverURL == "" && serverFooter == "") {
-            const noSettingsEmbed = new Discord.EmbedBuilder()
-                .setColor("#E74C3C")
-                .setAuthor({ name: "Current Settings", iconURL: "https://i.imgur.com/gb5oeQt.png" })
-                .setDescription(`Steve has not been set up on this server yet! Run \`/setup\` to continue.`);
-            return interaction.reply({ embeds: [noSettingsEmbed] });
-        }
-
-        // Else display current settings
-        if (serverName == "") serverName = "None";
-        if (serverURL == "") serverURL = "None";
-        if (serverFooter == "") serverFooter = "None";
-
-        const settingsEmbed = new Discord.EmbedBuilder()
-            .setColor("#62B36F")
-            .setAuthor({ name: "Current Settings", iconURL: "https://i.imgur.com/gb5oeQt.png" })
-            .addFields(
-                { name: "Server", value: `${serverName}`, inline: true },
-                { name: "IP address", value: `${serverURL}`, inline: true },
-                { name: "Port", value: `${serverPort}`, inline: true },
-                { name: "Query", value: `${serverQuery ? "Enabled" : "Disabled"}`, inline: true },
-                { name: "Footer", value: `${serverFooter}`, inline: true }
-            );
-        return interaction.reply({ embeds: [settingsEmbed] });
+        const rows = await query(pool, "SELECT * FROM guild_data WHERE guild_id = ?;", [serverID]);
+        row = rows[0];
     } catch (err) {
-        // If failed to get server information from database
         console.error(`Failed to fetch server info: ${err}`);
-        const fetchFailEmbed = new Discord.EmbedBuilder()
-            .setColor("#E74C3C")
-            .setTitle("Failed to get server information")
-            .setDescription("Failed to get server information.  Please try again in a few minutes.");
-        return interaction.reply({ embeds: [fetchFailEmbed] });
+        return interaction.reply({
+            embeds: [errorEmbed("Failed to get server information", "Please try again in a few minutes.")],
+            flags: MessageFlags.Ephemeral,
+        });
     }
+
+    // A missing row, or one with nothing filled in, means the guild has never been set up
+    if (!row || (!row.name && !row.url && !row.footer)) {
+        return interaction.reply({ embeds: [notSetUpEmbed(true)], flags: MessageFlags.Ephemeral });
+    }
+
+    const show = (value: string) => (value ? Discord.escapeMarkdown(value) : "*Not set*");
+    const settingsEmbed = steveEmbed(COLORS.success, "Current Settings")
+        .addFields(
+            { name: "Server", value: show(row.name), inline: true },
+            { name: "IP address", value: show(row.url), inline: true },
+            { name: "Port", value: String(row.port), inline: true },
+            { name: "Query", value: row.query ? "Enabled" : "Disabled (using ping)", inline: true },
+            { name: "Footer", value: show(row.footer), inline: true }
+        )
+        .setFooter({ text: "Change these with /setup" });
+    return interaction.reply({ embeds: [settingsEmbed], flags: MessageFlags.Ephemeral });
 }
