@@ -4,11 +4,10 @@ import { Pool } from "mariadb";
 
 export interface Command {
     name: string;
-    aliases: string[];
     description: string;
     data: SlashCommandBuilder;
-    permissions: PermissionResolvable[];
-    execute: (options: CommandOptions) => null;
+    permissions?: PermissionResolvable;
+    execute: (options: CommandOptions) => Promise<unknown> | unknown;
 }
 
 export interface CommandOptions {

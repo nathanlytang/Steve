@@ -2,14 +2,18 @@ import Discord, { PermissionFlagsBits } from "discord.js";
 import { SlashCommandBuilder } from "@discordjs/builders";
 import path from "path";
 import url from "url";
-const __filename = url.fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
 //@ts-ignore No types available
 import Query from "mcquery/lib/index.js";
 //@ts-ignore No types available
 import mcping from "mcping-js";
 import query from "../../db/query.js";
 import { CommandOptions } from "../../types";
+
+const __filename = url.fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const DEFAULT_FAVICON = path.join(__dirname, "../../assets/favicon.png");
+const TIMEOUT_MS = 4000;
+const MAX_LISTED_PLAYERS = 20;
 
 export const name = "status";
 export const description = "Get server status";
@@ -18,209 +22,156 @@ export const data = new SlashCommandBuilder()
     .setDescription("Get current Minecraft server status")
     .setDefaultMemberPermissions(PermissionFlagsBits.UseApplicationCommands);
 
+interface ServerStatus {
+    version: string;
+    online: number;
+    max: number;
+    players: string[] | null;
+    favicon?: string;
+}
+
+/**
+ * Server List Ping. Resolves with the raw status response.
+ */
+function pingServer(host: string, port: number): Promise<any> {
+    return new Promise((resolve, reject) => {
+        const server = new mcping.MinecraftServer(host, port);
+        server.ping(TIMEOUT_MS, -1, (err: Error | null, res: any) => (err ? reject(err) : resolve(res)));
+    });
+}
+
+/**
+ * GameSpy4 full stat query. Always closes the UDP socket.
+ */
+async function queryServer(host: string, port: number): Promise<any> {
+    const q = new Query(host, port, { timeout: TIMEOUT_MS });
+    try {
+        await q.connect();
+        return await new Promise((resolve, reject) => {
+            q.full_stat((err: Error | null, stat: any) => (err ? reject(err) : resolve(stat)));
+        });
+    } finally {
+        try {
+            q.close();
+        } catch {
+            // Socket was never opened or is already closed
+        }
+    }
+}
+
+/**
+ * Get a normalised server status using either query or ping
+ */
+async function getStatus(host: string, port: number, useQuery: boolean): Promise<ServerStatus> {
+    if (useQuery) {
+        const stat = await queryServer(host, port);
+        // Ping is only used for the favicon here, so failure is not fatal
+        const ping = await pingServer(host, port).catch(() => null);
+        return {
+            version: String(stat.version || "Unknown"),
+            online: Number(stat.numplayers) || 0,
+            max: Number(stat.maxplayers) || 0,
+            players: Array.isArray(stat.player_) ? stat.player_.map(String) : null,
+            favicon: ping?.favicon,
+        };
+    }
+
+    const res = await pingServer(host, port);
+    return {
+        version: String(res.version?.name || "Unknown"),
+        online: Number(res.players?.online) || 0,
+        max: Number(res.players?.max) || 0,
+        // Vanilla servers only send a sample of up to 12 players
+        players: Array.isArray(res.players?.sample) ? res.players.sample.map((p: { name: string }) => p.name) : null,
+        favicon: res.favicon,
+    };
+}
+
+/**
+ * Format the player list, 4 names per line
+ */
+function formatPlayerList(status: ServerStatus): string {
+    if (status.online === 0) return "No current players";
+    if (status.online > MAX_LISTED_PLAYERS) return "Too many to show!";
+    if (!status.players || status.players.length === 0) return "Unknown";
+
+    const names = status.players.slice(0, MAX_LISTED_PLAYERS);
+    const lines: string[] = [];
+    for (let i = 0; i < names.length; i += 4) {
+        lines.push(names.slice(i, i + 4).join(", "));
+    }
+    const hidden = status.online - names.length;
+    if (hidden > 0) lines.push(`…and ${hidden} more`);
+    return lines.join("\n");
+}
+
+/**
+ * Build the favicon attachment from a base64 data URI, falling back to the default icon
+ */
+function faviconAttachment(favicon?: string): Discord.AttachmentBuilder {
+    const base64 = favicon?.split(",")[1];
+    if (base64) {
+        return new Discord.AttachmentBuilder(Buffer.from(base64, "base64"), { name: "favicon.png" });
+    }
+    return new Discord.AttachmentBuilder(DEFAULT_FAVICON, { name: "favicon.png" });
+}
+
 export async function execute(options: CommandOptions) {
     const { pool, serverID, interaction } = options;
-    const defaultFavicon = "../../assets/favicon.png";
+    console.log(`Server ${serverID} (${interaction.guild?.name}) sent status command`);
 
-    // Functions
-    function statusCheckFail(err: Error | unknown) {
+    await interaction.deferReply();
+
+    // Get server settings
+    let row;
+    try {
+        const rows = await query(pool, "SELECT url, port, query, footer FROM guild_data WHERE guild_id = ?", [serverID]);
+        row = rows[0];
+    } catch (err) {
         console.error(`Failed to fetch server info: ${err}`);
         const fetchFailEmbed = new Discord.EmbedBuilder()
             .setColor("#E74C3C")
             .setTitle("Failed to get server information")
             .setDescription("Failed to get server information.  Please try again in a few minutes.");
-        interaction.editReply({ embeds: [fetchFailEmbed] });
-        return;
+        return interaction.editReply({ embeds: [fetchFailEmbed] });
     }
 
-    function offlineEmbed() {
-        // Create and send server offline embed
-        const statusEmbed = new Discord.EmbedBuilder()
+    if (!row || !row.url) {
+        return interaction.editReply({
+            content: `Your server IP has not been set up!  Please use \`/setup\` to get the setup information.`,
+        });
+    }
+
+    // Contact the Minecraft server
+    let status: ServerStatus;
+    try {
+        status = await getStatus(row.url, Number(row.port), Boolean(row.query));
+    } catch (err) {
+        console.log(`Server ${serverID} (${interaction.guild?.name}): Minecraft server unreachable: ${err}`);
+        const offlineEmbed = new Discord.EmbedBuilder()
             .setColor("#E74C3C")
             .setTitle("Server Status")
             .addFields(
-                { name: "Status", value: `Offline\n`, inline: true },
-                { name: "Version", value: `Unknown\n`, inline: true }
-            )
-            .addFields({ name: "Players", value: `None\n`, inline: true });
-        interaction.editReply({ embeds: [statusEmbed] });
-        return;
+                { name: "Status", value: `Offline`, inline: true },
+                { name: "Version", value: `Unknown`, inline: true },
+                { name: "Players", value: `None`, inline: true }
+            );
+        return interaction.editReply({ embeds: [offlineEmbed] });
     }
 
-    // Start of command
-    console.log(`Server ${serverID} (${interaction.guild?.name}) sent status command`);
-
-    await interaction.deferReply();
-
-    const sql = "SELECT url, port, query, footer FROM guild_data WHERE guild_id = ?";
-    const vars = [serverID];
-    const rows = await query(pool, sql, vars);
-    try {
-        if (rows[0].url == "") {
-            // Check if URL set up
-            return interaction.editReply({
-                content: `Your server IP has not been set up!  Please use \`/setup\` to get the setup information.`,
-            });
-        }
-
-        if (rows[0].query === 1) {
-            // Grab server information using query if querying enabled
-            // Create a new query using the server IP/port
-            const query = new Query(rows[0].url, rows[0].port);
-
-            // Sends a query request to the server IP/port
-            query
-                .connect()
-                .then(() => {
-                    query.full_stat((err: Error, stat: any) => {
-                        if (err) {
-                            statusCheckFail(err);
-                        }
-
-                        try {
-                            // Send a ping request to the server IP/port to grab server icon
-                            const ping = new mcping.MinecraftServer(rows[0].url, rows[0].port);
-                            ping.ping(4000, -1, (pingErr: Error, res: any) => {
-                                // Convert base64 favion to buffer and include as attachment if server icon exists
-                                let imgAttach;
-                                if (pingErr || !res.favicon) {
-                                    imgAttach = path.join(__dirname, defaultFavicon);
-                                } else {
-                                    const image = Buffer.from(res.favicon.split(",")[1], "base64");
-                                    imgAttach = new Discord.AttachmentBuilder(image, { name: "favicon.png" });
-                                }
-
-                                // Get player list
-                                let playerList;
-                                try {
-                                    playerList = "No current players";
-                                    if (stat.numplayers > 0 && stat.numplayers <= 20) {
-                                        playerList = ``;
-                                        for (let i = 0; i < stat.numplayers; i++) {
-                                            if (i % 4 == 0) {
-                                                playerList += `\n`;
-                                            }
-                                            playerList += `${stat.player_[i]}, `;
-                                        }
-                                        playerList = playerList.substring(0, playerList.length - 2);
-                                    } else if (stat.numplayers > 20) {
-                                        playerList = "Too many to show!";
-                                    }
-                                } catch {
-                                    console.log(
-                                        `Server ${serverID} (${interaction.guild?.name}): Player number does not match list`
-                                    );
-                                    playerList = "Unknown";
-                                }
-
-                                // Create and send server online embed
-                                const statusEmbed = new Discord.EmbedBuilder()
-                                    .setColor("#2ECC71")
-                                    .setTitle("Minecraft Server Status")
-                                    .addFields(
-                                        { name: "Status", value: `Online\n`, inline: true },
-                                        { name: "Version", value: `${stat.version}\n`, inline: true }
-                                    )
-                                    .setThumbnail("attachment://favicon.png")
-                                    .addFields(
-                                        {
-                                            name: "Players",
-                                            value: `${stat.numplayers}/${stat.maxplayers}\n`,
-                                            inline: true,
-                                        },
-                                        { name: "List", value: `${playerList}\n`, inline: true }
-                                    );
-                                if (rows[0].footer.length > 0) {
-                                    statusEmbed.setFooter({ text: `${rows[0].footer}` });
-                                }
-                                interaction.editReply({ embeds: [statusEmbed], files: [imgAttach] });
-                            });
-                        } catch (err) {
-                            statusCheckFail(err);
-                        }
-                        // Close query request when complete
-                        if (query.outstandingRequests === 0) {
-                            query.close();
-                        }
-                    });
-                    return;
-                })
-                .catch(() => {
-                    // Create and send server offline embed
-                    offlineEmbed();
-                    return;
-                });
-        } else {
-            // Grab server information using ping if querying disabled
-            try {
-                // Send a ping request to the server IP/port to grab server icon
-                const ping = new mcping.MinecraftServer(rows[0].url, rows[0].port);
-                ping.ping(4000, -1, (pingErr: Error, res: any) => {
-                    // Send offline embed if ping error
-                    if (pingErr) {
-                        // Create and send server offline embed
-                        offlineEmbed();
-                        return;
-                    }
-
-                    // Convert base64 favion to buffer and include as attachment if server icon exists
-                    let imgAttach;
-                    if (!res.favicon) {
-                        imgAttach = path.join(__dirname, defaultFavicon);
-                    } else {
-                        const image = Buffer.from(res.favicon.split(",")[1], "base64");
-                        imgAttach = new Discord.AttachmentBuilder(image, { name: "favicon.png" });
-                    }
-
-                    // Get player list
-                    let playerList;
-                    try {
-                        playerList = "No current players";
-                        if (res.players.online > 20) {
-                            playerList = "Too many to show!";
-                        } else if (res.players.online > 0 && res.players.online <= 20) {
-                            playerList = ``;
-                            for (let i = 0; i < res.players.online; i++) {
-                                if (i % 4 == 0) {
-                                    playerList += `\n`;
-                                }
-                                playerList += `${res.players.sample[i].name}, `;
-                            }
-                            playerList = playerList.substring(0, playerList.length - 2);
-                        }
-                    } catch {
-                        console.log(
-                            `Server ${serverID} (${interaction.guild?.name}): Player number does not match list`
-                        );
-                        playerList = "Unknown";
-                    }
-
-                    // Create and send server online embed
-                    const statusEmbed = new Discord.EmbedBuilder()
-                        .setColor("#2ECC71")
-                        .setTitle("Minecraft Server Status")
-                        .addFields(
-                            { name: "Status", value: `Online\n`, inline: true },
-                            { name: "Version", value: `${res.version.name}\n`, inline: true }
-                        )
-                        .setThumbnail("attachment://favicon.png")
-                        .addFields(
-                            { name: "Players", value: `${res.players.online}/${res.players.max}\n`, inline: true },
-                            { name: "List", value: `${playerList}\n`, inline: true }
-                        );
-                    if (rows[0].footer.length > 0) {
-                        statusEmbed.setFooter({ text: `${rows[0].footer}` });
-                    }
-                    interaction.editReply({ embeds: [statusEmbed], files: [imgAttach] });
-                    return;
-                });
-            } catch (err) {
-                statusCheckFail(err);
-            }
-        }
-    } catch (err) {
-        console.log(`Database error:`);
-        statusCheckFail(err);
-        return;
+    // Create and send server online embed
+    const statusEmbed = new Discord.EmbedBuilder()
+        .setColor("#2ECC71")
+        .setTitle("Minecraft Server Status")
+        .setThumbnail("attachment://favicon.png")
+        .addFields(
+            { name: "Status", value: `Online`, inline: true },
+            { name: "Version", value: status.version, inline: true },
+            { name: "Players", value: `${status.online}/${status.max}`, inline: true },
+            { name: "List", value: formatPlayerList(status), inline: true }
+        );
+    if (row.footer) {
+        statusEmbed.setFooter({ text: row.footer });
     }
+    return interaction.editReply({ embeds: [statusEmbed], files: [faviconAttachment(status.favicon)] });
 }

@@ -1,6 +1,5 @@
 import Discord, { PermissionFlagsBits, PermissionsBitField } from "discord.js";
 import { SlashCommandBuilder } from "@discordjs/builders";
-import { Permissions } from "discord.js";
 import { CommandOptions } from "../../types";
 
 export const name = "leave";

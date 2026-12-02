@@ -1,5 +1,5 @@
 import { REST } from "@discordjs/rest";
-import { Routes } from "discord-api-types/v9";
+import { Routes } from "discord-api-types/v10";
 import dotenv from "dotenv";
 dotenv.config();
 import fs from "fs";
@@ -22,7 +22,7 @@ export async function register(local = false, prod = true) {
 
 	if (prod) {
 		// Put commands in collection
-		const rest = new REST({ version: "9" }).setToken(
+		const rest = new REST({ version: "10" }).setToken(
 			process.env.DISCORD_TOKEN
 		);
 		// Register guild commands
@@ -36,7 +36,7 @@ export async function register(local = false, prod = true) {
 		}
 	} else if (!prod) {
 		// Put commands in collection
-		const rest = new REST({ version: "9" }).setToken(process.env.NIGHTLY);
+		const rest = new REST({ version: "10" }).setToken(process.env.NIGHTLY);
 
 		// Register guild commands
 		try {

@@ -1,11 +1,13 @@
-import { Pool, PoolConnection } from "mariadb";
+import { Pool } from "mariadb";
 
 export async function query(pool: Pool, sql: string, vars: (string | number)[]) {
-    const connection: PoolConnection = await pool.getConnection();
-    const rows = await connection.query(sql, vars);
-    connection.release();
-    connection.end();
-    return rows;
+    const connection = await pool.getConnection();
+    try {
+        return await connection.query(sql, vars);
+    } finally {
+        // Always return the connection to the pool, even if the query fails
+        connection.release();
+    }
 }
 
 export default query;
